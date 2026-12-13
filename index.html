@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Điều Khiển Quạt Thông Minh Cloud</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            background-color: #f4f4f9;
+            margin-top: 40px;
+            color: #222;
+        }
+        h1 {
+            color: #222;
+            margin-bottom: 6px;
+        }
+        h3 {
+            margin-top: 10px;
+            margin-bottom: 10px;
+        }
+        .status-container {
+            margin: 20px auto;
+            padding: 16px 20px;
+            width: 360px;
+            max-width: 92%;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        }
+        .env-grid {
+            display: flex;
+            justify-content: space-around;
+            gap: 10px;
+            margin-bottom: 12px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid #eee;
+        }
+        .env-box {
+            flex: 1;
+            background: #f8f9fa;
+            border-radius: 8px;
+            padding: 10px 8px;
+        }
+        .env-label {
+            font-size: 13px;
+            color: #555;
+            margin-bottom: 4px;
+        }
+        .env-value {
+            font-size: 20px;
+            font-weight: bold;
+            color: #0077b6;
+        }
+        .status-container p {
+            margin: 6px 0;
+            font-size: 16px;
+        }
+        .btn {
+            padding: 14px 24px;
+            font-size: 16px;
+            margin: 8px;
+            cursor: pointer;
+            border: none;
+            border-radius: 6px;
+            color: white;
+            font-weight: bold;
+            transition: transform 0.15s ease, opacity 0.15s ease;
+        }
+        .btn:active {
+            transform: scale(0.96);
+        }
+        .btn-off { background-color: #6c757d; }
+        .btn-lv1 { background-color: #2ec4b6; }
+        .btn-lv2 { background-color: #ff9f1c; }
+        .btn-lv3 { background-color: #e71d36; }
+        .btn-left { background-color: #20a4f3; }
+        .btn-right { background-color: #011627; }
+        .sync-note {
+            font-size: 13px;
+            color: #2b9348;
+            margin-top: 10px;
+            min-height: 18px;
+        }
+    </style>
+</head>
+<body>
+    <h1>HỆ THỐNG ĐIỀU KHIỂN QUẠT THÔNG MINH (CLOUD)</h1>
+    <h3>TRƯỜNG THPT NGUYỄN BỈNH KHIÊM</h3>
+
+    <div class="status-container">
+        <div class="env-grid">
+            <div class="env-box">
+                <div class="env-label">🌡️ Nhiệt độ</div>
+                <div id="temp-txt" class="env-value">--.- °C</div>
+            </div>
+            <div class="env-box">
+                <div class="env-label">💧 Độ ẩm</div>
+                <div id="hum-txt" class="env-value">--.- %</div>
+            </div>
+        </div>
+
+        <p>Sức gió hiện tại: <span id="fan-txt" style="font-weight: bold; color: #e71d36;">Đang cập nhật...</span></p>
+        <p>Góc Servo hiện tại: <span id="servo-txt" style="font-weight: bold; color: #e71d36;">Đang cập nhật...</span>°</p>
+        <div id="sync-note" class="sync-note">Đang kết nối Firebase...</div>
+    </div>
+
+    <div>
+        <h3>🌀 ĐIỀU KHIỂN SỨC GIÓ</h3>
+        <button class="btn btn-off" onclick="setFanLevel(0)">TẮT (Cấp 0)</button>
+        <button class="btn btn-lv1" onclick="setFanLevel(1)">CẤP 1 (Yếu)</button>
+        <button class="btn btn-lv2" onclick="setFanLevel(2)">CẤP 2 (Vừa)</button>
+        <button class="btn btn-lv3" onclick="setFanLevel(3)">CẤP 3 (Mạnh)</button>
+    </div>
+
+    <div style="margin-top: 16px;">
+        <h3>🔄 ĐIỀU KHIỂN GÓC QUAY</h3>
+        <button class="btn btn-left" onclick="controlServo(-10)">XOAY TRÁI (-10°)</button>
+        <button class="btn btn-right" onclick="controlServo(10)">XOAY PHẢI (+10°)</button>
+    </div>
+
+    <div style="margin-top: 16px;">
+        <button id="ai-btn" class="btn" style="background-color: #6a1b9a;" onclick="toggleAI()">CHẾ ĐỘ AI: ĐANG TẮT</button>
+    </div>
+
+    <script>
+        const DB_URL = "https://quat-thong-minh-thptnbk-default-rtdb.asia-southeast1.firebasedatabase.app";
+
+        let currentServoAngle = 90;
+        let aiMode = 0;
+        let latestTemp = null;
+        let latestHum = null;
+        let pausePollUntil = 0;
+
+        function setNote(text, isError = false) {
+            const el = document.getElementById("sync-note");
+            el.innerText = text;
+            el.style.color = isError ? "#d90429" : "#2b9348";
+        }
+
+        function getFanText(level) {
+            if (Number(level) === 1) return "CẤP 1 (Yếu)";
+            if (Number(level) === 2) return "CẤP 2 (Vừa)";
+            if (Number(level) === 3) return "CẤP 3 (Mạnh)";
+            return "CẤP 0 (TẮT)";
+        }
+
+        function updateAiButtonUI(mode) {
+            const aiBtn = document.getElementById("ai-btn");
+            if (Number(mode) === 1) {
+                aiBtn.innerText = "CHẾ ĐỘ AI: ĐANG BẬT";
+                aiBtn.style.backgroundColor = "#4a148c";
+            } else {
+                aiBtn.innerText = "CHẾ ĐỘ AI: ĐANG TẮT";
+                aiBtn.style.backgroundColor = "#6a1b9a";
+            }
+        }
+
+        async function putFirebase(path, value) {
+            const res = await fetch(`${DB_URL}${path}.json`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(value)
+            });
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+            }
+            return res.json();
+        }
+
+        async function syncSensorFromFirebase() {
+            try {
+                const res = await fetch(`${DB_URL}/Sensor_Data.json`, { cache: "no-store" });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (!data) return;
+
+                if (typeof data.temperature === "number" && !Number.isNaN(data.temperature)) {
+                    latestTemp = Number(data.temperature.toFixed(1));
+                    document.getElementById("temp-txt").innerText = `${latestTemp.toFixed(1)} °C`;
+                }
+                if (typeof data.humidity === "number" && !Number.isNaN(data.humidity)) {
+                    latestHum = Number(data.humidity.toFixed(1));
+                    document.getElementById("hum-txt").innerText = `${latestHum.toFixed(1)} %`;
+                }
+            } catch (e) {
+                // Bỏ qua lỗi ngắt quãng để không ghi đè trạng thái điều khiển
+            }
+        }
+
+        async function syncFromFirebase() {
+            await syncSensorFromFirebase();
+            if (Date.now() < pausePollUntil) return;
+
+            try {
+                const res = await fetch(`${DB_URL}/Control_Status.json`, { cache: "no-store" });
+                if (!res.ok) {
+                    setNote(`Lỗi đọc Firebase (${res.status})`, true);
+                    return;
+                }
+                const data = await res.json();
+                if (!data) {
+                    setNote("Nhánh Control_Status đang trống", true);
+                    return;
+                }
+
+                const level = Number(data.manual_fan_level ?? 0);
+                currentServoAngle = Number(data.servo_angle ?? 90);
+                aiMode = Number(data.ai_mode ?? 0);
+
+                document.getElementById("fan-txt").innerText = getFanText(level);
+                document.getElementById("servo-txt").innerText = currentServoAngle;
+                updateAiButtonUI(aiMode);
+                setNote("Đã đồng bộ Firebase");
+            } catch (e) {
+                setNote("Không kết nối được Firebase", true);
+            }
+        }
+
+        async function writeLog(actionType, actionValue) {
+            const now = new Date();
+            const pad = (n) => String(n).padStart(2, "0");
+            const timestampStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+
+            const payload = {
+                action_type: actionType,
+                action_value: actionValue,
+                timestamp: timestampStr
+            };
+            if (latestTemp !== null) payload.temperature = latestTemp;
+            if (latestHum !== null) payload.humidity = latestHum;
+
+            try {
+                await fetch(`${DB_URL}/User_Logs.json`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        async function setFanLevel(level) {
+            pausePollUntil = Date.now() + 2000;
+            try {
+                await putFirebase("/Control_Status/manual_fan_level", Number(level));
+                document.getElementById("fan-txt").innerText = getFanText(level);
+                setNote(`Đã lưu mức gió ${level} lên Firebase`);
+                await writeLog("MANUAL_FAN", Number(level));
+            } catch (e) {
+                setNote("Ghi mức gió thất bại - kiểm tra Rules Firebase", true);
+            }
+        }
+
+        async function controlServo(step) {
+            pausePollUntil = Date.now() + 2000;
+            let newAngle = Number(currentServoAngle) + Number(step);
+            if (newAngle < 0) newAngle = 0;
+            if (newAngle > 180) newAngle = 180;
+
+            try {
+                await putFirebase("/Control_Status/servo_angle", newAngle);
+                currentServoAngle = newAngle;
+                document.getElementById("servo-txt").innerText = currentServoAngle;
+                setNote(`Đã lưu góc Servo ${newAngle}° lên Firebase`);
+                await writeLog("SET_ANGLE", newAngle);
+            } catch (e) {
+                setNote("Ghi góc Servo thất bại - kiểm tra Rules Firebase", true);
+            }
+        }
+
+        async function toggleAI() {
+            pausePollUntil = Date.now() + 2000;
+            const nextMode = Number(aiMode) === 1 ? 0 : 1;
+            try {
+                await putFirebase("/Control_Status/ai_mode", nextMode);
+                aiMode = nextMode;
+                updateAiButtonUI(aiMode);
+                setNote(`Đã đổi AI thành ${nextMode === 1 ? "BẬT" : "TẮT"}`);
+            } catch (e) {
+                setNote("Đổi chế độ AI thất bại - kiểm tra Rules Firebase", true);
+            }
+        }
+
+        syncFromFirebase();
+        setInterval(syncFromFirebase, 1500);
+    </script>
+</body>
+</html>
